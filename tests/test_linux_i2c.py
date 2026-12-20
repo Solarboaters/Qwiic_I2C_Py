@@ -1,6 +1,6 @@
 """Linux bus selection without accessing I2C hardware."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch, sentinel
 
 import qwiic_i2c
 from qwiic_i2c.linux_i2c import LinuxI2C
@@ -25,9 +25,19 @@ class BusSelectionTests(unittest.TestCase):
                 LinuxI2C()
                 smbus.assert_called_once_with(bus)
 
-    def test_factory_forwards_explicit_bus(self):
+    @patch.object(qwiic_i2c, '_default_driver', None)
+    @patch.object(qwiic_i2c, '_drivers', [LinuxI2C])
+    def test_factory_keeps_explicit_buses_separate_from_default(self):
         with patch('smbus2.SMBus') as smbus, patch.object(
-            qwiic_i2c, '_drivers', [LinuxI2C]
-        ), patch.object(LinuxI2C, 'isPlatform', return_value=True):
-            qwiic_i2c.get_i2c_driver(iBus=3)
-            smbus.assert_called_once_with(3)
+            LinuxI2C, 'isPlatform', return_value=True
+        ), patch('qwiic_i2c.linux_i2c._get_board_name', return_value='Jetson Orin Nano'):
+            smbus.side_effect = [sentinel.zero, sentinel.default, sentinel.three]
+            zero = qwiic_i2c.get_i2c_driver(iBus=0)
+            default = qwiic_i2c.get_i2c_driver()
+            three = qwiic_i2c.get_i2c_driver(iBus=3)
+
+            self.assertIs(qwiic_i2c.get_i2c_driver(), default)
+            self.assertEqual(smbus.call_args_list, [call(0), call(7), call(3)])
+            self.assertIs(zero.i2cbus, sentinel.zero)
+            self.assertIs(default.i2cbus, sentinel.default)
+            self.assertIs(three.i2cbus, sentinel.three)
